@@ -60,6 +60,10 @@ type Manager struct {
 	// Placement configures where sessions are placed. The session controller
 	// runs only when a placement source is set.
 	Placement PlacementConfig `json:"placement"`
+
+	// Locations configures where LookingGlassLocations come from. The
+	// location controller runs only when a placement source is set.
+	Locations LocationsConfig `json:"locations"`
 }
 
 // PlacementConfig selects the trusted source that names the cell serving each
@@ -228,6 +232,9 @@ func (c *Manager) SetDefaults() {
 	if c.Admission.CreateRateLimit.Burst == 0 {
 		c.Admission.CreateRateLimit.Burst = DefaultCreateBurst
 	}
+	if c.Locations.Provider == "" {
+		c.Locations.Provider = LocationProviderMilo
+	}
 }
 
 // Validate reports every invalid field.
@@ -256,6 +263,7 @@ func (c *Manager) Validate() error {
 	errs = append(errs, validatePrefixes("admission.destinationPolicy.deny", c.Admission.DestinationPolicy.Deny)...)
 	errs = append(errs, validatePrefixes("admission.destinationPolicy.allow", c.Admission.DestinationPolicy.Allow)...)
 	errs = append(errs, c.Placement.validate()...)
+	errs = append(errs, c.Locations.validate()...)
 	return errors.Join(errs...)
 }
 

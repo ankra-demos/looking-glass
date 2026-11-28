@@ -34,6 +34,9 @@ func TestDefault(t *testing.T) {
 	if rl := cfg.Admission.CreateRateLimit; rl.QPS != DefaultCreateQPS || rl.Burst != DefaultCreateBurst {
 		t.Errorf("admission.createRateLimit = %+v", rl)
 	}
+	if cfg.Locations.Provider != LocationProviderMilo {
+		t.Errorf("locations.provider = %q, want %q", cfg.Locations.Provider, LocationProviderMilo)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("default config is invalid: %v", err)
 	}
@@ -119,6 +122,57 @@ func TestParsePlacement(t *testing.T) {
 	}
 }
 
+// TestDevConfig checks that the local development configuration loads.
+func TestDevConfig(t *testing.T) {
+	cfg, err := Load("../../config/dev/manager.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Locations.Provider != LocationProviderStatic || len(cfg.Locations.Backends) != 1 {
+		t.Errorf("locations = %+v", cfg.Locations)
+	}
+}
+
+func TestParseLocations(t *testing.T) {
+	cfg, err := Parse([]byte(`
+locations:
+  provider: static
+  static:
+    - name: example-location
+      displayName: Example City
+      topology:
+        cityCode: XMP
+        region: example-region
+      coordinates:
+        latitude: "1.5"
+        longitude: "-2.5"
+  backends:
+    cell-1:
+      address: 127.0.0.1:9090
+    cell-2:
+      address: backend.example.com:9090
+      tls:
+        caFile: /etc/lg/ca.pem
+        certFile: /etc/lg/tls.crt
+        keyFile: /etc/lg/tls.key
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cfg.Locations
+	if l.Provider != LocationProviderStatic || len(l.Static) != 1 || len(l.Backends) != 2 {
+		t.Fatalf("locations = %+v", l)
+	}
+	s := l.Static[0]
+	if s.Name != "example-location" || s.DisplayName != "Example City" || s.Topology.CityCode != "XMP" ||
+		s.Coordinates.Longitude != "-2.5" {
+		t.Errorf("static[0] = %+v", s)
+	}
+	if b := l.Backends["cell-2"]; b.TLS == nil || b.TLS.KeyFile != "/etc/lg/tls.key" {
+		t.Errorf("backends[cell-2] = %+v", b)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	tests := map[string]struct {
 		doc  string
@@ -171,6 +225,50 @@ func TestParseRejects(t *testing.T) {
 		"federation without kubeconfig": {
 			doc:  "placement:\n  federation:\n    optInLabel: example.com/lg\n",
 			want: "placement.federation.kubeconfig",
+		},
+		"unknown location provider": {
+			doc:  "locations:\n  provider: nowhere\n",
+			want: "locations.provider",
+		},
+		"static locations with the milo provider": {
+			doc:  "locations:\n  static:\n    - name: loc-a\n",
+			want: "only valid with provider static",
+		},
+		"static location without a name": {
+			doc:  "locations:\n  provider: static\n  static:\n    - displayName: Example\n",
+			want: "locations.static[0].name",
+		},
+		"duplicate static location": {
+			doc:  "locations:\n  provider: static\n  static:\n    - name: loc-a\n    - name: loc-a\n",
+			want: "duplicate location",
+		},
+		"static location name sessions cannot use": {
+			doc:  "locations:\n  provider: static\n  static:\n    - name: Example_Location\n",
+			want: "locations.static[0].name",
+		},
+		"static display name over the schema limit": {
+			doc:  "locations:\n  provider: static\n  static:\n    - name: loc-a\n      displayName: " + strings.Repeat("x", 129) + "\n",
+			want: "locations.static[0].displayName",
+		},
+		"static city code over the schema limit": {
+			doc:  "locations:\n  provider: static\n  static:\n    - name: loc-a\n      topology:\n        cityCode: " + strings.Repeat("X", 17) + "\n",
+			want: "locations.static[0].topology.cityCode",
+		},
+		"static latitude out of range": {
+			doc:  "locations:\n  provider: static\n  static:\n    - name: loc-a\n      coordinates:\n        latitude: \"91\"\n        longitude: \"0\"\n",
+			want: "locations.static[0].coordinates.latitude",
+		},
+		"backend without TLS off loopback": {
+			doc:  "locations:\n  backends:\n    cell-1:\n      address: backend.example.com:9090\n",
+			want: "tls is required",
+		},
+		"backend TLS without a key": {
+			doc:  "locations:\n  backends:\n    cell-1:\n      address: backend.example.com:9090\n      tls:\n        caFile: /ca.pem\n        certFile: /tls.crt\n",
+			want: "tls.keyFile",
+		},
+		"backend address without a port": {
+			doc:  "locations:\n  backends:\n    cell-1:\n      address: 127.0.0.1\n",
+			want: "host:port",
 		},
 	}
 	for name, tc := range tests {
