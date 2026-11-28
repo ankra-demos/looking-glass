@@ -23,6 +23,7 @@ import (
 	lgv1alpha "go.datum.net/looking-glass/api/v1alpha"
 	"go.datum.net/looking-glass/internal/admission"
 	"go.datum.net/looking-glass/internal/config"
+	"go.datum.net/looking-glass/internal/testcrds"
 )
 
 // These tests run the manager's real admission wiring against an API server
@@ -47,12 +48,27 @@ type admissionEnv struct {
 
 func startAdmissionEnv(t *testing.T, burst int) *admissionEnv {
 	t.Helper()
+	e := startAdmissionEnvWith(t, func(cfg *config.Manager) {
+		cfg.Admission.CreateRateLimit = config.RateLimitConfig{QPS: 0.001, Burst: burst}
+	})
+	e.offerLocation(t)
+	return e
+}
+
+// startAdmissionEnvWith runs the manager with admission enabled, after
+// configure adjusts its configuration. It offers no location.
+func startAdmissionEnvWith(t *testing.T, configure func(*config.Manager)) *admissionEnv {
+	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS is unset; run `task test` to provide envtest binaries")
 	}
+	miloCRDs, err := testcrds.MiloLocations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join("..", "..", "config")
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join(root, "crd", "bases")},
+		CRDDirectoryPaths:     []string{filepath.Join(root, "crd", "bases"), miloCRDs},
 		ErrorIfCRDPathMissing: true,
 		WebhookInstallOptions: envtest.WebhookInstallOptions{
 			Paths: []string{filepath.Join(root, "webhook", "manifests.yaml")},
@@ -75,7 +91,7 @@ func startAdmissionEnv(t *testing.T, burst int) *admissionEnv {
 	cfg.Webhook.Host = env.WebhookInstallOptions.LocalServingHost
 	cfg.Webhook.Port = env.WebhookInstallOptions.LocalServingPort
 	cfg.Webhook.CertDir = env.WebhookInstallOptions.LocalServingCertDir
-	cfg.Admission.CreateRateLimit = config.RateLimitConfig{QPS: 0.001, Burst: burst}
+	configure(cfg)
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +118,6 @@ func startAdmissionEnv(t *testing.T, burst int) *admissionEnv {
 	e := &admissionEnv{admin: admin, cfg: restCfg}
 	e.grant(t, prober, admission.PermissionProbe)
 	e.grant(t, routeViewer, admission.PermissionReadRoutes)
-	e.offerLocation(t)
 	return e
 }
 

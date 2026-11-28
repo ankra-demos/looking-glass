@@ -12,3 +12,16 @@ gracefulShutdownTimeout: 10s
 placement:
   static:
     example-location: cell-a
+# The kind cluster has no Milo locations, so serve the fake backend's location
+# from configuration, with capabilities read from the fake backend.
+locations:
+  provider: static
+  static:
+    - name: example-location
+      displayName: Example City
+      topology:
+        cityCode: XMP
+        region: example-region
+  backends:
+    cell-a:
+      address: 127.0.0.1:9090

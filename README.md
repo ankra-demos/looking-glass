@@ -26,6 +26,26 @@ that does not offer it, or aimed at a special-use or platform destination.
 [config/quota](config/quota) limits each project to 20 sessions. The manager
 serves the webhook when `webhook.enabled` is set in its configuration.
 
+The location controller ([internal/location](internal/location)) writes one
+`LookingGlassLocation` per location a project can see. A location provider,
+set by `locations.provider` in the manager configuration, supplies the
+location's name and display data. The default `milo` provider reads the
+project's Milo `Location`s and takes the display name from their
+`kubernetes.io/display-name` annotation. The `static` provider serves the
+locations listed in `locations.static`. Placement names the cell that serves
+each location, and the controller reads that cell's capabilities every 30 s
+from the backend listed for it in `locations.backends`, over gRPC with mutual
+TLS unless the backend is on loopback. A location is unavailable when its
+backend is disabled, serves no eligible router there, runs an unsupported API
+major, has no cell or backend, or has capabilities older than 5 minutes. The
+controller runs when a placement source is configured. With the `milo`
+provider on an API server without Milo's `Location` API, it logs an error and
+stays off, and the rest of the manager keeps running. It manages only the
+objects it created, which carry the
+`lookingglass.datumapis.com/managed-by` label. The client certificate for a
+backend is re-read on each connection, so rotation needs no restart, but a
+new CA does.
+
 The gateway reaches each cell's backend through the internal gRPC API in
 [api/lookingglass/backend/v1](api/lookingglass/backend/v1); `task generate`
 lints the protobuf source and regenerates its Go code.

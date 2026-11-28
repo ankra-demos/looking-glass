@@ -16,11 +16,14 @@ import (
 )
 
 // TestManagerBindsSessionsWithStaticPlacement runs the real manager wiring and
-// checks that a session is bound to its configured cell while still Pending.
+// checks that a session is bound to its configured cell while still Pending,
+// on an API server without Milo's Location API.
 func TestManagerBindsSessionsWithStaticPlacement(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS is unset; run `task test` to provide envtest binaries")
 	}
+	// No Milo CRDs: the default milo location provider has no Location API
+	// to watch, and the manager must still serve sessions.
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
@@ -88,5 +91,13 @@ func TestManagerBindsSessionsWithStaticPlacement(t *testing.T) {
 	}
 	if s.Status.Cell != "cell-1" || s.State() != lgv1alpha.SessionStatePending {
 		t.Fatalf("cell, state = %q, %v; want cell-1, Pending", s.Status.Cell, s.State())
+	}
+
+	// Past every controller's cache sync timeout, the manager still runs.
+	select {
+	case err := <-done:
+		done <- err // for the cleanup, which waits on it
+		t.Fatalf("manager stopped without Milo's Location API: %v", err)
+	case <-time.After(controllerCacheSyncTimeout + 2*time.Second):
 	}
 }

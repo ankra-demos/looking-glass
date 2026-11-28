@@ -8,8 +8,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-logr/logr"
 	clusterv1alpha1 "github.com/karmada-io/api/cluster/v1alpha1"
+	milov1alpha1 "go.miloapis.com/locations/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -23,6 +27,7 @@ import (
 	lookingglassv1alpha "go.datum.net/looking-glass/api/v1alpha"
 	"go.datum.net/looking-glass/internal/admission"
 	"go.datum.net/looking-glass/internal/config"
+	"go.datum.net/looking-glass/internal/location"
 	"go.datum.net/looking-glass/internal/placement"
 	"go.datum.net/looking-glass/internal/session"
 )
@@ -30,6 +35,16 @@ import (
 // readyzCacheSyncTimeout bounds how long a readiness probe waits for the
 // informer caches before reporting not ready.
 const readyzCacheSyncTimeout = time.Second
+
+// skipControllerNameValidation lets tests start several managers, each with
+// the same controllers, in one process. Controller names are otherwise
+// unique per process.
+var skipControllerNameValidation bool
+
+// controllerCacheSyncTimeout, when set, bounds how long a controller waits
+// for its watches to sync. Tests shorten it so a watch that can never sync
+// fails within the test.
+var controllerCacheSyncTimeout time.Duration
 
 // NewScheme returns the scheme holding every type the manager reads or writes.
 func NewScheme() (*runtime.Scheme, error) {
@@ -39,6 +54,9 @@ func NewScheme() (*runtime.Scheme, error) {
 	}
 	if err := lookingglassv1alpha.AddToScheme(scheme); err != nil {
 		return nil, fmt.Errorf("registering Looking Glass types: %w", err)
+	}
+	if err := milov1alpha1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("registering Milo location types: %w", err)
 	}
 	return scheme, nil
 }
@@ -57,6 +75,13 @@ func Options(cfg *config.Manager, scheme *runtime.Scheme) ctrl.Options {
 		LeaderElectionNamespace:       cfg.LeaderElection.Namespace,
 		LeaderElectionReleaseOnCancel: true,
 		GracefulShutdownTimeout:       &shutdown,
+	}
+	if skipControllerNameValidation {
+		skip := true
+		opts.Controller.SkipNameValidation = &skip
+	}
+	if controllerCacheSyncTimeout > 0 {
+		opts.Controller.CacheSyncTimeout = controllerCacheSyncTimeout
 	}
 	if cfg.Webhook.Enabled {
 		opts.WebhookServer = webhook.NewServer(webhook.Options{
@@ -120,12 +145,12 @@ func NewPlacer(cfg config.PlacementConfig) (placement.Placer, cluster.Cluster, e
 	}, hub, nil
 }
 
-// addSessionController registers the session controller when placement is
-// configured. Every project is served from the manager's own API server
-// until the manager discovers project control planes (#46).
-func addSessionController(mgr ctrl.Manager, cfg *config.Manager) error {
+// addControllers registers the session and location controllers when
+// placement is configured. Every project is served from the manager's own
+// API server until the manager discovers project control planes (#46).
+func addControllers(mgr ctrl.Manager, cfg *config.Manager) error {
 	if !cfg.Placement.Enabled() {
-		mgr.GetLogger().Info("no placement source configured; session reconciliation is disabled")
+		mgr.GetLogger().Info("no placement source configured; session and location reconciliation are disabled")
 		return nil
 	}
 	placer, hub, err := NewPlacer(cfg.Placement)
@@ -141,11 +166,62 @@ func addSessionController(mgr ctrl.Manager, cfg *config.Manager) error {
 	if err := r.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("registering session controller: %w", err)
 	}
+	warnUnreachableCells(mgr.GetLogger(), cfg)
+	return addLocationController(mgr, cfg.Locations, placer)
+}
+
+// addLocationController registers the location controller, which reads cell
+// capabilities from the configured backends.
+func addLocationController(mgr ctrl.Manager, cfg config.LocationsConfig, placer placement.Placer) error {
+	logger := mgr.GetLogger()
+	if cfg.Provider == config.LocationProviderMilo {
+		// Without Milo's Location API the controller could never start its
+		// watch, and that would stop admission and sessions too. Run without
+		// locations instead, and say why.
+		_, err := mgr.GetRESTMapper().RESTMapping(
+			schema.GroupKind{Group: milov1alpha1.GroupVersion.Group, Kind: "Location"}, milov1alpha1.GroupVersion.Version)
+		if meta.IsNoMatchError(err) {
+			logger.Error(err, "the milo location provider needs Milo's Location API, which this API server does not serve; "+
+				"location reconciliation is disabled, so admission refuses every session")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("looking up Milo's Location API: %w", err)
+		}
+	}
+	provider, err := location.NewProvider(cfg, mgr.GetClient())
+	if err != nil {
+		return err
+	}
+	caps, err := location.NewGRPCSource(cfg.Backends)
+	if err != nil {
+		return fmt.Errorf("building backend clients: %w", err)
+	}
+	if err := mgr.Add(caps); err != nil {
+		_ = caps.Close()
+		return fmt.Errorf("adding backend clients: %w", err)
+	}
+	r := &location.Reconciler{Client: mgr.GetClient(), Provider: provider, Placer: placer, Capabilities: caps}
+	if err := r.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("registering location controller: %w", err)
+	}
+	logger.Info("location controller registered", "provider", cfg.Provider, "backends", len(cfg.Backends))
 	return nil
 }
 
+// warnUnreachableCells logs each statically placed cell that has no backend,
+// since its locations can never become available.
+func warnUnreachableCells(logger logr.Logger, cfg *config.Manager) {
+	for loc, cell := range cfg.Placement.Static {
+		if _, ok := cfg.Locations.Backends[cell]; !ok {
+			logger.Info("WARNING: no backend is configured for a placed cell; its location stays unavailable",
+				"location", loc, "cell", cell)
+		}
+	}
+}
+
 // New builds a manager with liveness and readiness checks, session admission
-// and the session controller registered.
+// and the session and location controllers registered.
 func New(restConfig *rest.Config, cfg *config.Manager) (ctrl.Manager, error) {
 	scheme, err := NewScheme()
 	if err != nil {
@@ -170,7 +246,7 @@ func New(restConfig *rest.Config, cfg *config.Manager) (ctrl.Manager, error) {
 			return nil, fmt.Errorf("adding webhook readiness check: %w", err)
 		}
 	}
-	if err := addSessionController(mgr, cfg); err != nil {
+	if err := addControllers(mgr, cfg); err != nil {
 		return nil, err
 	}
 	// Readiness waits for the cache to start and its informers to sync. It
