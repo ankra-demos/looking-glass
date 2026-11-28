@@ -177,8 +177,10 @@ func (r *Reconciler) status(ctx context.Context, loc *Location, prev *lookinggla
 }
 
 // definitiveRefusal reports whether the backend refused the request for a
-// reason that will not pass on its own: it runs another API major, serves
-// another cell, or is disabled. Transport failures are not definitive.
+// reason that will not pass on its own: it runs another API major
+// (VersionUnsupported), refuses the cell named in the request
+// (Unauthorized), or is disabled (ServiceDisabled). Transport failures are
+// not definitive.
 func definitiveRefusal(err error) bool {
 	reason, ok := backendv1.RefusalReason(err)
 	if !ok {
