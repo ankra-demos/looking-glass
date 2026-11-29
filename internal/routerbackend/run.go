@@ -123,6 +123,7 @@ func (r *run) runRouter(ctx context.Context, rt *router) outcome {
 	}
 
 	rctx, cancel := context.WithTimeout(ctx, r.s.cfg.Limits.RouterTimeout.Duration)
+	defer cancel()
 	type result struct {
 		value any
 		err   error
@@ -131,7 +132,6 @@ func (r *run) runRouter(ctx context.Context, rt *router) outcome {
 	start := r.s.now()
 	go func() {
 		defer release()
-		defer cancel()
 		v, err := r.call(rctx, rt.drv)
 		routerSeconds.WithLabelValues(string(r.q.diag)).Observe(time.Since(start).Seconds())
 		done <- result{v, err}

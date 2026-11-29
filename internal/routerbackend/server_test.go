@@ -3,6 +3,7 @@ package routerbackend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -256,6 +257,51 @@ func TestRouterFailuresAreIsolated(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRouterResultsSurviveTheirCancellation checks that every router of a
+// diagnostic that runs alongside other diagnostics still yields an observation.
+func TestRouterResultsSurviveTheirCancellation(t *testing.T) {
+	cfg := testConfig()
+	cfg.Budgets.RequestsCell = config.TokenRate{PerSecond: 100000, Burst: 100000}
+	cfg.Budgets.LiveDiagnosticsProject = 100000
+	client := serve(t, cfg, newStubs(nil).newDriver)
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			project := fmt.Sprintf("project-%d", g)
+			for range 100 {
+				events, err := collect(t, client, request(project, pingQuery("198.51.100.7")))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				got := map[string]*backendv1.RouterOutcome{}
+				var complete *backendv1.Complete
+				for _, ev := range events {
+					if o := ev.GetOutcome(); o != nil {
+						got[o.GetRouter()] = o
+					}
+					if c := ev.GetComplete(); c != nil {
+						complete = c
+					}
+				}
+				for _, name := range []string{"router-a", "router-b", "router-c"} {
+					if got[name].GetObservation() == nil {
+						t.Errorf("%s: %s outcome = %v, want an observation", project, name, got[name])
+						return
+					}
+				}
+				if complete.GetReason() != backendv1.CompleteSucceeded {
+					t.Errorf("%s: complete = %v, want Succeeded", project, complete)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // fixedRunner is an frr.Runner that returns one output for every command.
