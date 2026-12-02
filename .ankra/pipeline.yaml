@@ -33,7 +33,7 @@ stages:
   - name: "test"
     kind: "run"
     image: "golang:1.26-alpine"
-    run: "go test ./..."
+    run: "mkdir -p $GOTMPDIR && go test ./..."
     needs:
       - "checkout"
     env:
