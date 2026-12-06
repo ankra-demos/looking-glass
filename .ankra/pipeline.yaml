@@ -36,6 +36,10 @@ stages:
     run: "mkdir -p $GOTMPDIR && go test ./..."
     needs:
       - "checkout"
+    timeout: "45m"
+    resources:
+      cpu: "2"
+      memory: "4Gi"
     env:
       GOCACHE: "/workspace/.ankra-go/cache"
       GOMODCACHE: "/workspace/.ankra-go/mod"
@@ -55,6 +59,8 @@ stages:
       - "test"
     network: "egress-https"
     build:
+      dockerfile: "containers/Containerfile"
+      context: "."
       provenance: true
       sbom: true
   - name: "scan"
