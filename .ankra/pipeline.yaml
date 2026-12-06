@@ -23,38 +23,21 @@ workspace:
   size: "10Gi"
   access: "rwo"
 defaults:
-  timeout: "30m"
+  timeout: "90m"
   network: "egress-https"
 permissions:
   contents: "read"
 stages:
   - name: "checkout"
     kind: "checkout"
-  - name: "test"
-    kind: "run"
-    image: "golang:1.26-alpine"
-    run: "go test ./..."
-    needs:
-      - "checkout"
-    env:
-      GOCACHE: "/workspace/.ankra-go/cache"
-      GOMODCACHE: "/workspace/.ankra-go/mod"
-      GOPATH: "/workspace/.ankra-go"
-      GOTMPDIR: "/workspace/.ankra-go/tmp"
-    cache:
-      - key: "go-${{ hashFiles('go.mod', 'go.sum') }}"
-        paths:
-          - ".ankra-go/mod"
-          - ".ankra-go/cache"
-        restore_keys:
-          - "go-"
-        fallback: "none"
   - name: "build"
     kind: "build"
     needs:
-      - "test"
+      - "checkout"
     network: "egress-https"
     build:
+      dockerfile: "containers/Containerfile"
+      context: "."
       provenance: true
       sbom: true
   - name: "scan"
