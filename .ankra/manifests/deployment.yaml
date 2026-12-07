@@ -4,7 +4,7 @@ metadata:
   name: looking-glass
   labels:
     app.kubernetes.io/name: looking-glass
-automountServiceAccountToken: false
+automountServiceAccountToken: true
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -31,7 +31,7 @@ spec:
         app.kubernetes.io/name: looking-glass
     spec:
       serviceAccountName: looking-glass
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -40,10 +40,37 @@ spec:
           type: RuntimeDefault
       imagePullSecrets:
         - name: ankra-registry-pull
+      initContainers:
+        - name: fake-backend
+          image: registry.ankra.cloud/org-ebd4ef7e-c8d3-408e-b539-7a6443df77a0/looking-glass:${{ ankra.image_tag }}
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          args:
+            - fake-backend
+            - --listen=127.0.0.1:9090
+            - --cell=playground-cell
+            - --location=playground
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
       containers:
         - name: looking-glass
           image: registry.ankra.cloud/org-ebd4ef7e-c8d3-408e-b539-7a6443df77a0/looking-glass:${{ ankra.image_tag }}
           imagePullPolicy: IfNotPresent
+          args:
+            - manager
+            - --config=/etc/looking-glass/manager.yaml
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -56,27 +83,36 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
           env:
             - name: ANKRA_RELEASE
               value: "${{ ankra.image_tag }}"
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: config
+              mountPath: /etc/looking-glass
+              readOnly: true
           startupProbe:
-            tcpSocket:
-              port: http
+            httpGet:
+              path: /healthz
+              port: health
             failureThreshold: 30
             periodSeconds: 2
             timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
-              port: http
+            httpGet:
+              path: /healthz
+              port: health
             failureThreshold: 5
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
-            tcpSocket:
-              port: http
+            httpGet:
+              path: /readyz
+              port: health
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
@@ -88,3 +124,6 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: config
+          configMap:
+            name: looking-glass-manager

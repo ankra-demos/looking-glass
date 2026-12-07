@@ -1,0 +1,34 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: looking-glass-manager
+  labels:
+    app.kubernetes.io/name: looking-glass
+rules:
+  - apiGroups: ["lookingglass.datumapis.com"]
+    resources: ["lookingglasslocations", "lookingglasssessions"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["lookingglass.datumapis.com"]
+    resources: ["lookingglasslocations/status", "lookingglasssessions/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: looking-glass-manager
+  labels:
+    app.kubernetes.io/name: looking-glass
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: looking-glass-manager
+subjects:
+  - kind: ServiceAccount
+    name: looking-glass
+    namespace: datum

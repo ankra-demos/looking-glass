@@ -1,0 +1,36 @@
+# Manager configuration for the Ankra playground. There is no Milo API server
+# and no real router backend here, so the location comes from configuration
+# and its cell is served by the fake backend sidecar on loopback (plaintext
+# gRPC is only accepted on loopback). The session admission webhook stays off
+# because it needs a serving certificate and a ValidatingWebhookConfiguration.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: looking-glass-manager
+  labels:
+    app.kubernetes.io/name: looking-glass
+data:
+  manager.yaml: |
+    metrics:
+      bindAddress: ":8080"
+    health:
+      bindAddress: ":8081"
+    leaderElection:
+      enabled: false
+    gracefulShutdownTimeout: 10s
+    webhook:
+      enabled: false
+    placement:
+      static:
+        playground: playground-cell
+    locations:
+      provider: static
+      static:
+        - name: playground
+          displayName: Ankra Playground
+          topology:
+            cityCode: PLG
+            region: playground
+      backends:
+        playground-cell:
+          address: 127.0.0.1:9090
