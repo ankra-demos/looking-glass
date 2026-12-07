@@ -83,9 +83,6 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
-            - name: health
-              containerPort: 8081
-              protocol: TCP
           env:
             - name: ANKRA_RELEASE
               value: "${{ ankra.image_tag }}"
@@ -98,21 +95,21 @@ spec:
           startupProbe:
             httpGet:
               path: /healthz
-              port: health
+              port: 8080
             failureThreshold: 30
             periodSeconds: 2
             timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /healthz
-              port: health
+              port: 8080
             failureThreshold: 5
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /readyz
-              port: health
+              port: 8080
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
