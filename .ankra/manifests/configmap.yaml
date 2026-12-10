@@ -3,6 +3,9 @@
 # and its cell is served by the fake backend sidecar on loopback (plaintext
 # gRPC is only accepted on loopback). The session admission webhook stays off
 # because it needs a serving certificate and a ValidatingWebhookConfiguration.
+# Health is served on 8080: Ankra rewrites every declared containerPort to the
+# application's target_port (8080), so the probes and the one declared port
+# point at the health listener and metrics stay undeclared on 8081.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,9 +15,9 @@ metadata:
 data:
   manager.yaml: |
     metrics:
-      bindAddress: ":8080"
-    health:
       bindAddress: ":8081"
+    health:
+      bindAddress: ":8080"
     leaderElection:
       enabled: false
     gracefulShutdownTimeout: 10s
